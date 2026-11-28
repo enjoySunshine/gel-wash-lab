@@ -330,30 +330,45 @@ new (function () {
         }
       }
       attrs.gradientUnits = 'userSpaceOnUse'
-      gradientNode = SvgElement.create(
-        (radial ? 'radial' : 'linear') +
-        'Gradient',
-        attrs,
-        formatter
-      )
       const stops = gradient._stops
+      const stopAttrs = []
       for (let i = 0, l = stops.length; i < l; i++) {
         const stop = stops[i]
         const stopColor = stop._color
         const alpha = stopColor.getAlpha()
         const offset = stop._offset
-        attrs = {
+        const stopAttributes = {
           offset: offset == null ? i / (l - 1) : offset
         }
-        if (stopColor) attrs['stop-color'] = stopColor.toCSS(true)
+        if (stopColor) stopAttributes['stop-color'] = stopColor.toCSS(true)
         // See applyStyle for an explanation of why there are separated
         // opacity / color attributes.
-        if (alpha < 1) attrs['stop-opacity'] = alpha
-        gradientNode.appendChild(
-          SvgElement.create('stop', attrs, formatter)
-        )
+        if (alpha < 1) stopAttributes['stop-opacity'] = alpha
+        stopAttrs.push(stopAttributes)
       }
-      setDefinition(color, gradientNode, 'color', options)
+      // Gradients that describe the same ramp and geometry can share one
+      // definition, and with it one element to refer to:
+      const gradients = (
+        definitions.gradients ||
+        (definitions.gradients = {})
+      )
+      const key = getGradientKey(radial, attrs, stopAttrs)
+      gradientNode = gradients[key]
+      if (!gradientNode) {
+        gradientNode = SvgElement.create(
+          (radial ? 'radial' : 'linear') +
+          'Gradient',
+          attrs,
+          formatter
+        )
+        for (let i = 0, l = stopAttrs.length; i < l; i++) {
+          gradientNode.appendChild(
+            SvgElement.create('stop', stopAttrs[i], formatter)
+          )
+        }
+        setDefinition(color, gradientNode, 'color', options)
+        gradients[key] = gradientNode
+      }
     }
     return 'url(#' + gradientNode.id + ')'
   }
@@ -751,6 +766,29 @@ new (function () {
     if (!item._visible) attrs.visibility = 'hidden'
 
     return SvgElement.set(node, attrs, formatter)
+  }
+
+  // A key that describes a gradient definition by everything that ends up in
+  // its markup: its type, its geometry and its stops, with the numbers at the
+  // formatter's precision. Gradient colors with the same key can share one
+  // definition, and with it one element to refer to.
+  function getGradientKey(radial, attrs, stopAttrs) {
+    const parts = [radial]
+    function add(attributes) {
+      for (const name in attributes) {
+        const value = attributes[name]
+        parts.push(
+          name,
+          typeof value === 'number' ? formatter.number(value) : value
+        )
+      }
+    }
+    add(attrs)
+    for (let i = 0, l = stopAttrs.length; i < l; i++) {
+      parts.push('stop')
+      add(stopAttrs[i])
+    }
+    return JSON.stringify(parts)
   }
 
   function getDefinition(item, type) {
